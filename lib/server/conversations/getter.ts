@@ -22,8 +22,7 @@ import { getRuntimeDatabase } from "@/lib/server/db/database";
 import { conversations } from "@/lib/server/db/tables";
 import type { ChatError, Conversation, ConversationList } from "@/types/chat";
 
-export type ConversationTurnState = {
-  data: Conversation;
+export type ConversationState = Conversation & {
   checkpointAt: Date | null;
   hasCheckpointWork: boolean;
 };
@@ -50,17 +49,9 @@ export async function listConversations(): Promise<ConversationList | ChatError>
 }
 
 /** Call after the Server Component's request-time boundary or during turn reconciliation. */
-export async function getConversation(conversationId: unknown): Promise<Conversation | ChatError> {
-  const state = await getConversationTurnState(conversationId);
-  return "error" in state ? state : state.data;
-}
-
-/** Read the latest checkpoint and its outstanding work under the turn lock. */
-export async function getConversationTurnState(
-  conversationId: unknown,
-): Promise<ConversationTurnState | ChatError> {
+export async function getConversation(conversationId: unknown): Promise<ConversationState | ChatError> {
   const id = conversationIdSchema.safeParse(conversationId);
-  let result: ConversationTurnState | ChatError;
+  let result: ConversationState | ChatError;
 
   if (!id.success) {
     result = createChatError("validation");
@@ -110,7 +101,9 @@ export async function getConversationTurnState(
           : null;
 
         result = {
-          data: { conversation, messages, pendingTurn },
+          conversation,
+          messages,
+          pendingTurn,
           checkpointAt: snapshot.createdAt ? new Date(snapshot.createdAt) : null,
           hasCheckpointWork,
         };

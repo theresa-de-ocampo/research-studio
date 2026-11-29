@@ -8,8 +8,8 @@ import { createChatError } from "@/lib/chat/errors";
 import { getAssistantMessageId } from "@/lib/chat/message-ids";
 import { NEW_CONVERSATION_TITLE } from "@/lib/constants/chat";
 import { conversationIdSchema, submitMessageInputSchema } from "@/lib/schemas/chat";
-import { getConversationTurnState } from "@/lib/server/conversations/getter";
-import type { ConversationTurnState } from "@/lib/server/conversations/getter";
+import { getConversation } from "@/lib/server/conversations/getter";
+import type { ConversationState } from "@/lib/server/conversations/getter";
 import { withConversationLock } from "@/lib/server/conversations/lock";
 import { CheckpointWriteError, withCheckpointWrites } from "@/lib/server/db/checkpointer";
 import { getRuntimeDatabase } from "@/lib/server/db/database";
@@ -70,14 +70,14 @@ async function runLockedTurn(
       if (action !== "replay") {
         executionError = await executeGraph(conversationId, action === "append" ? message : null, signal);
         // Cancellation or failure can leave a newly committed user or assistant message.
-        state = await getConversationTurnState(conversationId);
+        state = await getConversation(conversationId);
       }
 
       if ("error" in state) {
         result = state;
       } else {
         await updateConversationActivity(state);
-        const assistantMessage = state.data.messages.find(
+        const assistantMessage = state.messages.find(
           (saved) => saved.id === assistantId && saved.role === "assistant",
         );
 
@@ -97,13 +97,13 @@ async function runLockedTurn(
 }
 
 async function readTurnState(conversationId: string, signal: AbortSignal) {
-  let state = await getConversationTurnState(conversationId);
+  let state = await getConversation(conversationId);
   signal.throwIfAborted();
 
-  if (!("error" in state) && state.hasCheckpointWork && state.data.messages.at(-1)?.role === "assistant") {
+  if (!("error" in state) && state.hasCheckpointWork && state.messages.at(-1)?.role === "assistant") {
     // Resume saved model writes before accepting a new input. LangGraph skips the finished node.
     const error = await executeGraph(conversationId, null, signal);
-    state = error ?? await getConversationTurnState(conversationId);
+    state = error ?? await getConversation(conversationId);
 
     if (!("error" in state) && state.hasCheckpointWork) {
       state = createChatError("generation");
@@ -134,11 +134,11 @@ async function executeGraph(conversationId: string, message: SubmitMessageInput 
 }
 
 function reconcileTurn(
-  state: ConversationTurnState,
+  state: ConversationState,
   message: SubmitMessageInput,
   assistantId: string,
 ): TurnAction | ChatError {
-  const { messages, pendingTurn } = state.data;
+  const { messages, pendingTurn } = state;
   const user = messages.find((saved) => saved.id === message.id);
   const assistant = messages.find((saved) => saved.id === assistantId && saved.role === "assistant");
   let action: TurnAction | ChatError;
@@ -162,8 +162,7 @@ function reconcileTurn(
   return action;
 }
 
-async function updateConversationActivity({ data, checkpointAt }: ConversationTurnState) {
-  const { conversation, messages } = data;
+async function updateConversationActivity({ conversation, messages, checkpointAt }: ConversationState) {
   const firstUser = messages.find((message) => message.role === "user");
 
   if (firstUser && checkpointAt && Number.isFinite(checkpointAt.getTime())) {
