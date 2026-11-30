@@ -111,6 +111,7 @@ covering multiple goals into their corresponding files.
 | G09  | [Conversation mutation guard](G09.md)       |
 | G10  | [Conversation creation and listing](G10.md) |
 | G12  | [Conversation history](G12.md)               |
+| G13  | [Turn execution and recovery](G13.md)        |
 
 Database setup and role guidance are collected in [G06](G06.md).
 Update imports, documentation links, and tooling source paths when moving files.

@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 
 import { createChatError } from "@/lib/chat/errors";
+import { NEW_CONVERSATION_TITLE } from "@/lib/constants/chat";
 import { conversationMetadataSchema } from "@/lib/schemas/chat";
 import { getRuntimeDatabase } from "@/lib/server/db/database";
 import { conversations } from "@/lib/server/db/tables";
@@ -15,7 +16,7 @@ export async function createConversation(): Promise<ConversationMetadata | ChatE
     // PostgreSQL supplies the UUID and creation time; updatedAt stays null.
     const [row] = await getRuntimeDatabase()
       .insert(conversations)
-      .values({ title: "New chat" })
+      .values({ title: NEW_CONVERSATION_TITLE })
       .returning();
 
     result = conversationMetadataSchema.parse(row);

@@ -1,4 +1,5 @@
 export const ASSISTANT_MESSAGE_PREFIX = "assistant:";
+export const NEW_CONVERSATION_TITLE = "New chat";
 
 export const CHAT_ERROR_CODES = [
   "validation",

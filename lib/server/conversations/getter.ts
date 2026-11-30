@@ -17,9 +17,15 @@ import {
   getConversationGraph,
   getConversationGraphConfig,
 } from "@/lib/server/chat/graph";
+import { getRuntimeCheckpointer } from "@/lib/server/db/checkpointer";
 import { getRuntimeDatabase } from "@/lib/server/db/database";
 import { conversations } from "@/lib/server/db/tables";
 import type { ChatError, Conversation, ConversationList } from "@/types/chat";
+
+export type ConversationState = Conversation & {
+  checkpointAt: Date | null;
+  hasCheckpointWork: boolean;
+};
 
 /** Call from a request-time Server Component, without caching the result. */
 export async function listConversations(): Promise<ConversationList | ChatError> {
@@ -43,9 +49,9 @@ export async function listConversations(): Promise<ConversationList | ChatError>
 }
 
 /** Call after the Server Component's request-time boundary or during turn reconciliation. */
-export async function getConversation(conversationId: unknown): Promise<Conversation | ChatError> {
+export async function getConversation(conversationId: unknown): Promise<ConversationState | ChatError> {
   const id = conversationIdSchema.safeParse(conversationId);
-  let result: Conversation | ChatError;
+  let result: ConversationState | ChatError;
 
   if (!id.success) {
     result = createChatError("validation");
@@ -70,19 +76,37 @@ export async function getConversation(conversationId: unknown): Promise<Conversa
         }
 
         const messages = (checkpointMessages ?? []).map(toUIMessage);
+        if (snapshot.next.includes(START)) {
+          // An input checkpoint can exist before START folds its message into state.
+          const checkpoint = await getRuntimeCheckpointer().getTuple(snapshot.config);
+          const input: unknown = checkpoint?.checkpoint.channel_values[START];
+
+          if (typeof input !== "object" || input === null || !("messages" in input)
+            || !Array.isArray(input.messages) || input.messages.length !== 1
+            || !HumanMessage.isInstance(input.messages[0])) {
+            throw new Error("Expected one checkpointed user input.");
+          }
+
+          messages.push(toUIMessage(input.messages[0]));
+        }
+
         const latestMessage = messages.at(-1);
-        // getState can apply saved START writes before the model appears in next.
-        const hasPendingWork = snapshot.next.length > 0 || snapshot.tasks.some(
-          (task) => task.name === START && task.result !== undefined,
-        );
-        const pendingTurn = hasPendingWork && latestMessage?.role === "user"
+        // Tasks with durable writes may no longer appear in snapshot.next.
+        const hasCheckpointWork = snapshot.tasks.length > 0;
+        const pendingTurn = hasCheckpointWork && latestMessage?.role === "user"
           ? pendingTurnSchema.parse({
             userMessageId: latestMessage.id,
             assistantMessageId: getAssistantMessageId(latestMessage.id),
           })
           : null;
 
-        result = { conversation, messages, pendingTurn };
+        result = {
+          conversation,
+          messages,
+          pendingTurn,
+          checkpointAt: snapshot.createdAt ? new Date(snapshot.createdAt) : null,
+          hasCheckpointWork,
+        };
       }
     } catch {
       result = createChatError("database");

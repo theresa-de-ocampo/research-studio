@@ -25,6 +25,10 @@ const callModel: GraphNode<typeof stateSchema> = async (
   config
 ) => {
   const userMessage = messages.at(-1);
+  const turnSignal: unknown = config.context?.turnSignal;
+  // Let the node finish cancelling before the graph settles its writes.
+  const signal = turnSignal instanceof AbortSignal ? turnSignal : config.signal;
+  signal?.throwIfAborted();
 
   if (!HumanMessage.isInstance(userMessage) || userMessage.id === undefined) {
     throw new Error("A model turn requires a user message with a stable ID.");
@@ -42,8 +46,10 @@ const callModel: GraphNode<typeof stateSchema> = async (
 
   const response = await model.invoke(messages, {
     ...config,
+    signal,
     include: ["reasoning.encrypted_content"]
   });
+  signal?.throwIfAborted();
 
   response.id = assistantId;
   return { messages: [response] };
